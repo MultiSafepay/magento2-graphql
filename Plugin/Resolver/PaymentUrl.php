@@ -157,7 +157,7 @@ class PaymentUrl
     {
         try {
             return [
-                'secureToken' => $this->secureToken->generate((string)$order->getRealOrderId()),
+                'secureToken' => $this->secureToken->generate((string)$order->getIncrementId()),
                 'application_url' => $this->encoder->encode($this->getApplicationUrl()),
             ];
         } catch (Exception $exception) {

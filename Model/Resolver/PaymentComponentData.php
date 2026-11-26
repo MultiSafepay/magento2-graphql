@@ -17,14 +17,18 @@ declare(strict_types=1);
 
 namespace MultiSafepay\ConnectGraphQl\Model\Resolver;
 
+use Exception;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\GraphQl\Config\Element\Field;
+use Magento\Framework\GraphQl\Exception\GraphQlInputException;
 use Magento\Framework\GraphQl\Query\ResolverInterface;
 use Magento\Framework\GraphQl\Schema\Type\ResolveInfo;
-use Magento\Quote\Model\MaskedQuoteIdToQuoteId;
+use Magento\QuoteGraphQl\Model\Cart\GetCartForUser;
 use MultiSafepay\ConnectCore\CustomerData\PaymentRequest;
-use Magento\Checkout\Model\Session as CheckoutSession;
+use MultiSafepay\ConnectCore\Logger\Logger;
+use MultiSafepay\ConnectCore\Util\ApiTokenUtil;
 
 class PaymentComponentData implements ResolverInterface
 {
@@ -34,9 +38,9 @@ class PaymentComponentData implements ResolverInterface
     private $checkoutSession;
 
     /**
-     * @var MaskedQuoteIdToQuoteId
+     * @var GetCartForUser
      */
-    private $maskedQuoteIdToQuoteId;
+    private $getCartForUser;
 
     /**
      * @var PaymentRequest
@@ -44,18 +48,34 @@ class PaymentComponentData implements ResolverInterface
     private $paymentRequest;
 
     /**
+     * @var ApiTokenUtil
+     */
+    private $apiTokenUtil;
+
+    /**
+     * @var Logger
+     */
+    private $logger;
+
+    /**
      * @param CheckoutSession $checkoutSession
-     * @param MaskedQuoteIdToQuoteId $maskedQuoteIdToQuoteId
+     * @param GetCartForUser $getCartForUser
      * @param PaymentRequest $paymentRequest
+     * @param ApiTokenUtil $apiTokenUtil
+     * @param Logger $logger
      */
     public function __construct(
         CheckoutSession $checkoutSession,
-        MaskedQuoteIdToQuoteId $maskedQuoteIdToQuoteId,
-        PaymentRequest $paymentRequest
+        GetCartForUser $getCartForUser,
+        PaymentRequest $paymentRequest,
+        ApiTokenUtil $apiTokenUtil,
+        Logger $logger
     ) {
         $this->checkoutSession = $checkoutSession;
-        $this->maskedQuoteIdToQuoteId = $maskedQuoteIdToQuoteId;
+        $this->getCartForUser = $getCartForUser;
         $this->paymentRequest = $paymentRequest;
+        $this->apiTokenUtil = $apiTokenUtil;
+        $this->logger = $logger;
     }
 
     /**
@@ -69,14 +89,39 @@ class PaymentComponentData implements ResolverInterface
      *
      * @throws LocalizedException
      * @throws NoSuchEntityException
+     * @throws GraphQlInputException
      *
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function resolve(Field $field, $context, ResolveInfo $info, ?array $value = null, ?array $args = null): array
     {
-        $maskedCartId = $args['cart_id'];
-        $cartId = $this->maskedQuoteIdToQuoteId->execute($maskedCartId);
-        $this->checkoutSession->setQuoteId($cartId);
-        return $this->paymentRequest->getSectionData();
+        if (empty($args['cart_id'])) {
+            throw new GraphQlInputException(__('Required parameter "cart_id" is missing'));
+        }
+
+        // Validates that the cart belongs to the caller (guest cart for guests, own cart for customers)
+        // and to the current store, before touching the checkout session.
+        $cart = $this->getCartForUser->execute(
+            (string)$args['cart_id'],
+            $context->getUserId(),
+            (int)$context->getExtensionAttributes()->getStore()->getId()
+        );
+
+        $this->checkoutSession->setQuoteId($cart->getId());
+
+        $result = $this->paymentRequest->getSectionData();
+
+        // The API token is only needed by the Payment Component, so only request it when one is enabled
+        if (!empty($result['paymentComponentConfig'])) {
+            try {
+                $tokenData = $this->apiTokenUtil->getApiTokenFromCache($this->checkoutSession->getQuote());
+                $result['apiToken'] = $tokenData['apiToken'] ?? null;
+                $result['apiTokenLifeTime'] = $tokenData['lifeTime'] ?? null;
+            } catch (Exception $exception) {
+                $this->logger->logExceptionForApiToken($exception);
+            }
+        }
+
+        return $result;
     }
 }

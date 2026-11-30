@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [4.2.1] - 2026-11-30
+### Changed
+- PLGMAG2V2-887: Replace getRealOrderId() with getIncrementId() for consistency
+
+### Security
+- PLGMAG2V2-925: Validate cart ownership and fix return apiToken/apiTokenLifeTime in multisafepayPaymentRequestData mutation, thanks to @lbajsarowicz
+
 ## [4.2.0] - 2025-07-09
 ### Added
 - PLGMAG2V2-857: Added debug mode in the payment component data request
